@@ -1,0 +1,44 @@
+let localAgentProfiles =
+    AgentsInfo
+    | where Platform == "LocalAgents"
+    | extend AgentMetadata = RawAgentInfo.localAgentMetadata
+    | project Timestamp,
+              Agent = Name,
+              Device = tostring(AgentMetadata.deviceName),
+              Account = tostring(AgentMetadata.accountName),
+              McpServers,
+              DeclaredTools,
+              LocalServers = AgentMetadata.localMcps;
+let remoteMcpServers =
+    localAgentProfiles
+    | mv-expand Server = McpServers
+    | project Timestamp, Agent, Device, Account,
+              McpServer = tostring(Server.name),
+              Origin = "Remote MCP server",
+              Transport = tostring(Server.type),
+              Location = tostring(Server.endpoint);
+let agentDeclaredTools =
+    localAgentProfiles
+    | mv-expand Tool = DeclaredTools
+    | project Timestamp, Agent, Device, Account,
+              McpServer = tostring(Tool.name),
+              Origin = "Declared tool",
+              Transport = tostring(Tool.type),
+              Location = tostring(Tool.endpoint);
+let localMcpServers =
+    localAgentProfiles
+    | mv-expand Server = LocalServers
+    | project Timestamp, Agent, Device, Account,
+              McpServer = tostring(Server.name),
+              Origin = "Local MCP server",
+              Transport = tostring(Server.transportType),
+              Location = tostring(Server.commandName);
+remoteMcpServers
+| union agentDeclaredTools, localMcpServers
+| where isnotempty(McpServer)
+| summarize LastSeen = max(Timestamp),
+            Agents = make_set(Agent, 20),
+            Devices = make_set(Device, 20),
+            Accounts = make_set_if(Account, isnotempty(Account), 20)
+    by McpServer, Origin, Transport, Location
+| sort by McpServer asc, Origin asc
