@@ -1,0 +1,17 @@
+AgentsInfo
+| where Platform == "LocalAgents"
+| summarize arg_max(Timestamp, Name, Version, LifecycleStatus, RawAgentInfo)
+    by AgentId
+| where LifecycleStatus !in~ ("Deleted", "Uninstalled")
+| extend AgentMetadata = RawAgentInfo.localAgentMetadata
+| extend Vendor = tostring(AgentMetadata.vendor),
+         Process = tostring(AgentMetadata.relatedProcess),
+         Device = tostring(AgentMetadata.deviceName),
+         Account = tostring(AgentMetadata.accountName)
+| summarize Installations = count(),
+            DeviceCount = dcount(Device),
+            Devices = make_set(Device, 100),
+            Versions = make_set(Version, 20),
+            Accounts = make_set_if(Account, isnotempty(Account), 50)
+    by Agent = Name, Vendor, Process
+| sort by DeviceCount desc, Installations desc
