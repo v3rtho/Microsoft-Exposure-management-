@@ -1,0 +1,22 @@
+AgentsInfo
+| where Platform == "LocalAgents"
+| summarize arg_max(Timestamp, Name, Version, LifecycleStatus, RawAgentInfo)
+    by AgentId
+| where LifecycleStatus !in~ ("Deleted", "Uninstalled")
+| extend AgentMetadata = RawAgentInfo.localAgentMetadata
+| extend AutoApprove = tostring(AgentMetadata.autoApprove),
+         TrustedProcess = tostring(AgentMetadata.trustedProcess),
+         Vendor = tostring(AgentMetadata.vendor),
+         Process = tostring(AgentMetadata.relatedProcess),
+         Device = tostring(AgentMetadata.deviceName),
+         Account = tostring(AgentMetadata.accountName)
+| where AutoApprove =~ "true" or TrustedProcess =~ "false"
+| extend RiskReason = case(
+    AutoApprove =~ "true" and TrustedProcess =~ "false",
+        "Acts without approval, and the host process isn't trusted",
+    AutoApprove =~ "true",
+        "Acts without approval",
+    "The host process isn't trusted")
+| project Agent = Name, Vendor, Version, Process, Device, Account,
+          AutoApprove, TrustedProcess, RiskReason, LastSeen = Timestamp
+| sort by Device asc, Agent asc
