@@ -1,0 +1,56 @@
+let deviceLabels = dynamic(["device", "ec2.instance",
+                            "microsoft.compute/virtualmachines"]);
+let riskyAgentProfiles =
+    AgentsInfo
+    | where Platform == "LocalAgents"
+    | summarize arg_max(Timestamp, Name, Version, LifecycleStatus, RawAgentInfo)
+        by AgentId
+    | where LifecycleStatus !in~ ("Deleted", "Uninstalled")
+    | extend AgentMetadata = RawAgentInfo.localAgentMetadata
+    | extend AutoApprove = tostring(AgentMetadata.autoApprove),
+             TrustedProcess = tostring(AgentMetadata.trustedProcess)
+    | where AutoApprove =~ "true" or TrustedProcess =~ "false"
+    | project AgentId = tostring(AgentId),
+              Agent = Name,
+              Version,
+              Vendor = tostring(AgentMetadata.vendor),
+              Account = tostring(AgentMetadata.accountName),
+              AutoApprove,
+              TrustedProcess;
+let localAgentNodes =
+    ExposureGraphNodes
+    | where NodeLabel == "ai-agent"
+    | where tostring(NodeProperties.rawData.aiAgentMetadata.platform) == "LocalAgents"
+    | project AgentNodeId = NodeId,
+              AgentId = tostring(NodeProperties.rawData.aiAgentMetadata.id);
+let agentDeviceEdges =
+    ExposureGraphEdges
+    | where SourceNodeLabel == "ai-agent"
+    | where EdgeLabel =~ "runs on"
+    | where TargetNodeLabel in (deviceLabels)
+    | project AgentNodeId = SourceNodeId, DeviceId = TargetNodeId,
+              Device = TargetNodeName, DeviceType = TargetNodeLabel;
+let criticalDevices =
+    ExposureGraphNodes
+    | where NodeLabel in (deviceLabels)
+    | where NodeProperties has "criticalityLevel"
+    | extend CriticalityLevel =
+        toint(NodeProperties.rawData.criticalityLevel.criticalityLevel)
+    | where CriticalityLevel between (0 .. 3)
+    | extend Criticality = case(
+        CriticalityLevel == 0, "Very high",
+        CriticalityLevel == 1, "High",
+        CriticalityLevel == 2, "Medium",
+        "Low")
+    | project DeviceId = NodeId, CriticalityLevel, Criticality,
+              CriticalityReason =
+                  tostring(NodeProperties.rawData.criticalityLevel.ruleNames);
+riskyAgentProfiles
+| join kind=inner localAgentNodes on AgentId
+| join kind=inner agentDeviceEdges on AgentNodeId
+| join kind=inner criticalDevices on DeviceId
+| project Device, DeviceType, Criticality, CriticalityReason,
+          Agent, Vendor, Version, Account, AutoApprove, TrustedProcess,
+          CriticalityLevel
+| sort by CriticalityLevel asc, Device asc, Agent asc
+| project-away CriticalityLevel
